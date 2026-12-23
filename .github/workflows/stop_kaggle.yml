@@ -102,7 +102,6 @@ jobs:
               "nbformat_minor": 4,
           }
           payload = {
-              "id": k_slug,
               "slug": k_slug,
               "newTitle": "🎵 YuE2-3B - Frontier Full-Song Music Generation",
               "text": json.dumps(stub_nb),

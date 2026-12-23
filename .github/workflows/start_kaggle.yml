@@ -65,7 +65,6 @@ jobs:
           })
 
           payload = {
-              "id": k_slug,
               "slug": k_slug,
               "newTitle": "🎵 YuE2-3B - Frontier Full-Song Music Generation",
               "text": json.dumps(nb, ensure_ascii=False),
