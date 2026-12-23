@@ -1,0 +1,13 @@
+{
+  "id": "unlockbulk/yue2-3b-frontier-full-song-music-generation",
+  "title": "🎵 YuE2-3B - Frontier Full-Song Music Generation",
+  "code_file": "yue2-3b-frontier-full-song-music-generation.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": false,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "current_version_number": 1
+}
