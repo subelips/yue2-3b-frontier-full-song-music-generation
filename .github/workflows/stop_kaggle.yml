@@ -1,0 +1,142 @@
+name: Stop Kaggle YuE2-3B
+
+on:
+  workflow_dispatch:
+    inputs:
+      live_url:
+        description: "Optional live Pinggy URL to call /api/shutdown on"
+        required: false
+        default: ""
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Shutdown live FastAPI server and release Kaggle GPU
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_SLUG: ${{ secrets.KAGGLE_SLUG }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CONTROL_SECRET: ${{ secrets.CONTROL_SECRET }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          LIVE_URL: ${{ github.event.inputs.live_url }}
+        run: |
+          python3 - <<'EOF'
+          import os, json, urllib.request, urllib.error
+
+          k_user = os.environ["KAGGLE_USERNAME"].strip()
+          k_key = os.environ["KAGGLE_KEY"].strip()
+          k_slug = os.environ.get("KAGGLE_SLUG", "").strip() or f"{k_user}/yue2-3b-frontier-full-song-music-generation"
+          tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          ctrl_secret = os.environ.get("CONTROL_SECRET", "").strip()
+          worker_url = os.environ.get("WORKER_URL", "").strip().rstrip("/")
+          live_url = os.environ.get("LIVE_URL", "").strip().rstrip("/")
+
+          def notify(text):
+              if not tg_token or not tg_chat:
+                  return
+              try:
+                  req = urllib.request.Request(
+                      f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                      data=json.dumps({"chat_id": tg_chat, "text": text, "parse_mode": "Markdown"}).encode(),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  urllib.request.urlopen(req, timeout=15).read()
+              except Exception as e:
+                  print("Telegram notify error:", e)
+
+          # 1. Try graceful HTTP shutdown on the live Pinggy URL
+          graceful_ok = False
+          if live_url:
+              try:
+                  headers = {"Content-Type": "application/json"}
+                  if ctrl_secret:
+                      headers["X-Control-Secret"] = ctrl_secret
+                  req = urllib.request.Request(
+                      f"{live_url}/api/shutdown",
+                      data=b"{}",
+                      headers=headers,
+                      method="POST",
+                  )
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      print("Live shutdown response:", r.status, r.read().decode("utf-8", errors="replace"))
+                      graceful_ok = True
+              except Exception as e:
+                  print("Live shutdown call note:", e)
+
+          # 2. Clear status in Cloudflare Worker
+          if worker_url:
+              try:
+                  headers = {"Content-Type": "application/json"}
+                  if ctrl_secret:
+                      headers["X-Control-Secret"] = ctrl_secret
+                  req = urllib.request.Request(
+                      f"{worker_url}/register",
+                      data=json.dumps({"url": "", "status": "offline"}).encode(),
+                      headers=headers,
+                      method="POST",
+                  )
+                  urllib.request.urlopen(req, timeout=10).read()
+              except Exception as e:
+                  print("Worker clear note:", e)
+
+          # 3. Also push a fast-exit CPU stub to Kaggle to ensure no lingering GPU run stays active
+          stub_nb = {
+              "cells": [
+                  {
+                      "cell_type": "code",
+                      "execution_count": None,
+                      "metadata": {},
+                      "outputs": [],
+                      "source": ["print('YuE2-3B stopped remotely via GitHub Actions.')\n"],
+                  }
+              ],
+              "metadata": {
+                  "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+                  "language_info": {"name": "python", "version": "3.10.0"},
+              },
+              "nbformat": 4,
+              "nbformat_minor": 4,
+          }
+          payload = {
+              "id": k_slug,
+              "slug": k_slug,
+              "newTitle": "🎵 YuE2-3B - Frontier Full-Song Music Generation",
+              "text": json.dumps(stub_nb),
+              "language": "python",
+              "kernelType": "notebook",
+              "isPrivate": True,
+              "enableGpu": False,
+              "enableTpu": False,
+              "enableInternet": False,
+              "datasetDataSources": [],
+              "competitionDataSources": [],
+              "kernelDataSources": [],
+              "categoryIds": [],
+          }
+          stub_ok = False
+          try:
+              req = urllib.request.Request(
+                  "https://www.kaggle.com/api/v1/kernels/push",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Authorization": f"Bearer {k_key}", "Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print("Kaggle stop stub push:", r.status, r.read().decode("utf-8", errors="replace"))
+                  stub_ok = True
+          except urllib.error.HTTPError as e:
+              print("Kaggle stop stub HTTP:", e.code, e.read().decode("utf-8", errors="replace"))
+
+          if graceful_ok or stub_ok:
+              notify(
+                  f"🛑 *Đã tắt YuE2-3B trên Kaggle!*\n"
+                  f"• Graceful shutdown: {'✅' if graceful_ok else '—'}\n"
+                  f"• Stop stub pushed: {'✅' if stub_ok else '—'}"
+              )
+          else:
+              notify("⚠️ Đã gửi lệnh tắt nhưng chưa xác nhận được từ Kaggle hoặc Pinggy.")
+          EOF

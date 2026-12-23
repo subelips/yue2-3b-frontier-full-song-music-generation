@@ -1,0 +1,112 @@
+name: Start Kaggle YuE2-3B (FastAPI + Pinggy)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Push & start Kaggle notebook with runtime secrets
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_SLUG: ${{ secrets.KAGGLE_SLUG }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CONTROL_SECRET: ${{ secrets.CONTROL_SECRET }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+        run: |
+          python3 - <<'EOF'
+          import os, json, urllib.request, urllib.error
+
+          k_user = os.environ["KAGGLE_USERNAME"].strip()
+          k_key = os.environ["KAGGLE_KEY"].strip()
+          k_slug = os.environ.get("KAGGLE_SLUG", "").strip() or f"{k_user}/yue2-3b-frontier-full-song-music-generation"
+          tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          ctrl_secret = os.environ.get("CONTROL_SECRET", "").strip()
+          worker_url = os.environ.get("WORKER_URL", "").strip()
+
+          def notify(text):
+              if not tg_token or not tg_chat:
+                  return
+              try:
+                  req = urllib.request.Request(
+                      f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                      data=json.dumps({"chat_id": tg_chat, "text": text, "parse_mode": "Markdown"}).encode(),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  urllib.request.urlopen(req, timeout=15).read()
+              except Exception as e:
+                  print("Telegram notify error:", e)
+
+          nb = json.load(open("yue2-3b-fastapi-pinggy.ipynb", encoding="utf-8"))
+
+          # Inject runtime environment variables into an ephemeral top cell (never committed to git)
+          env_lines = [
+              "# Runtime configuration injected by GitHub Actions\n",
+              "import os\n",
+              f"os.environ['TELEGRAM_BOT_TOKEN'] = {tg_token!r}\n",
+              f"os.environ['TELEGRAM_CHAT_ID'] = {tg_chat!r}\n",
+              f"os.environ['CONTROL_SECRET'] = {ctrl_secret!r}\n",
+              f"os.environ['WORKER_URL'] = {worker_url!r}\n",
+              "print('Runtime configuration loaded.')\n",
+          ]
+          nb["cells"].insert(0, {
+              "cell_type": "code",
+              "execution_count": None,
+              "metadata": {},
+              "outputs": [],
+              "source": env_lines,
+          })
+
+          payload = {
+              "id": k_slug,
+              "slug": k_slug,
+              "newTitle": "🎵 YuE2-3B - Frontier Full-Song Music Generation",
+              "text": json.dumps(nb, ensure_ascii=False),
+              "language": "python",
+              "kernelType": "notebook",
+              "isPrivate": True,
+              "enableGpu": True,
+              "enableTpu": False,
+              "enableInternet": True,
+              "datasetDataSources": [],
+              "competitionDataSources": [],
+              "kernelDataSources": [],
+              "categoryIds": [],
+          }
+
+          req = urllib.request.Request(
+              "https://www.kaggle.com/api/v1/kernels/push",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {k_key}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  res = json.loads(resp.read().decode("utf-8"))
+                  print("Kaggle push response:", json.dumps(res, indent=2))
+                  ver = res.get("versionNumber") or res.get("ref") or "latest"
+                  err = res.get("error")
+                  if err:
+                      notify(f"⚠️ *Kaggle báo lỗi khi khởi động YuE2-3B:*\n`{err}`")
+                      raise SystemExit(1)
+                  notify(
+                      f"🚀 *Đã gửi lệnh chạy YuE2-3B lên Kaggle!*\n"
+                      f"📦 Kernel: `{k_slug}` (v{ver})\n"
+                      f"⏳ Chờ 2–4 phút để cài thư viện, tải model và nhận link **Pinggy**..."
+                  )
+          except urllib.error.HTTPError as e:
+              body = e.read().decode("utf-8", errors="replace")
+              print(f"Kaggle push HTTP {e.code}: {body}")
+              notify(f"❌ *Không khởi động được Kaggle* (`HTTP {e.code}`):\n`{body[:300]}`")
+              raise
+          EOF
