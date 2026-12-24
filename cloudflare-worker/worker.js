@@ -106,33 +106,53 @@ async function pingLiveUrl(liveUrl) {
   }
 }
 
+const BOTTOM_KEYBOARD = {
+  keyboard: [
+    [{ text: "🚀 Bật Kaggle" }, { text: "🛑 Tắt Kaggle" }],
+    [{ text: "📊 Trạng thái" }, { text: "🌐 Mở Web UI" }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Chọn nút điều khiển YuE2-3B...",
+};
+
 const MAIN_KEYBOARD = {
   inline_keyboard: [
     [
-      { text: "🚀 Bật Kaggle (/on)", callback_data: "on" },
-      { text: "🛑 Tắt Kaggle (/off)", callback_data: "off" },
+      { text: "🚀 Bật Kaggle", callback_data: "on" },
+      { text: "🛑 Tắt Kaggle", callback_data: "off" },
     ],
     [
-      { text: "📊 Trạng thái (/status)", callback_data: "status" },
-      { text: "🔗 Link Web UI (/url)", callback_data: "url" },
+      { text: "📊 Trạng thái", callback_data: "status" },
+      { text: "🌐 Mở Web UI", callback_data: "url" },
     ],
   ],
 };
 
-async function handleCommand(env, chatId, cmdRaw) {
-  const cmd = (cmdRaw || "").trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+function normalizeCommand(raw) {
+  const txt = (raw || "").trim();
+  const lower = txt.toLowerCase();
+  if (lower.includes("bật kaggle") || lower === "bật") return "/on";
+  if (lower.includes("tắt kaggle") || lower === "tắt") return "/off";
+  if (lower.includes("trạng thái")) return "/status";
+  if (lower.includes("mở web ui") || lower.includes("web ui") || lower.includes("lấy link")) return "/url";
+  return txt.split(/\s+/)[0].split("@")[0].toLowerCase();
+}
 
-  if (cmd === "/start" || cmd === "/help") {
+async function handleCommand(env, chatId, cmdRaw) {
+  const cmd = normalizeCommand(cmdRaw);
+
+  if (cmd === "/start" || cmd === "/help" || cmd === "/menu") {
     await tgSend(
       env,
       chatId,
       "🎵 *YuE2-3B Remote Control Bot*\n\n" +
-        "Chọn thao tác bên dưới:\n" +
-        "• `/on` — Khởi động notebook FastAPI + Pinggy trên Kaggle (`GPU T4 x2`)\n" +
-        "• `/off` — Tắt FastAPI + giải phóng GPU Kaggle\n" +
-        "• `/status` — Kiểm tra trạng thái Kaggle & Pinggy\n" +
-        "• `/url` — Xem link Pinggy hiện tại",
-      MAIN_KEYBOARD
+        "Menu điều khiển nhanh đã được ghim dưới đáy màn hình:\n" +
+        "• *🚀 Bật Kaggle* — Khởi động notebook FastAPI + Pinggy (`GPU T4 x2`)\n" +
+        "• *🛑 Tắt Kaggle* — Tắt FastAPI & giải phóng GPU Kaggle\n" +
+        "• *📊 Trạng thái* — Kiểm tra Pinggy, VRAM GPU & GitHub Actions\n" +
+        "• *🌐 Mở Web UI* — Lấy link Pinggy đang hoạt động",
+      BOTTOM_KEYBOARD
     );
     return;
   }
@@ -145,13 +165,15 @@ async function handleCommand(env, chatId, cmdRaw) {
         env,
         chatId,
         "🚀 *Đã kích hoạt GitHub Actions khởi động Kaggle!*\n" +
-          "Khi FastAPI & Pinggy sẵn sàng (khoảng 2–4 phút), bot sẽ tự gửi link Web UI về đây."
+          "Khi FastAPI & Pinggy sẵn sàng (khoảng 2–4 phút), bot sẽ tự gửi link Web UI về đây.",
+        BOTTOM_KEYBOARD
       );
     } else {
       await tgSend(
         env,
         chatId,
-        `❌ Lỗi kích hoạt \`start_kaggle.yml\` (HTTP ${res.status}):\n\`${res.body.slice(0, 200)}\``
+        `❌ Lỗi kích hoạt \`start_kaggle.yml\` (HTTP ${res.status}):\n\`${res.body.slice(0, 200)}\``,
+        BOTTOM_KEYBOARD
       );
     }
     return;
@@ -180,7 +202,8 @@ async function handleCommand(env, chatId, cmdRaw) {
       chatId,
       `🛑 *Đã gửi lệnh tắt YuE2-3B!*\n` +
         `• Gọi trực tiếp Pinggy: ${directShutdown ? "✅" : "—"}\n` +
-        `• GitHub Actions \`stop_kaggle.yml\`: ${res.ok ? "✅" : `❌ (HTTP ${res.status})`}`
+        `• GitHub Actions \`stop_kaggle.yml\`: ${res.ok ? "✅" : `❌ (HTTP ${res.status})`}`,
+      BOTTOM_KEYBOARD
     );
     return;
   }
@@ -188,7 +211,12 @@ async function handleCommand(env, chatId, cmdRaw) {
   if (cmd === "/url") {
     const st = await getState(env);
     if (!st.url) {
-      await tgSend(env, chatId, "ℹ️ Hiện chưa có link Pinggy đang hoạt động. Gửi `/on` để khởi động.");
+      await tgSend(
+        env,
+        chatId,
+        "ℹ️ Hiện chưa có link Web UI đang hoạt động. Bấm *🚀 Bật Kaggle* để khởi động.",
+        BOTTOM_KEYBOARD
+      );
       return;
     }
     const health = await pingLiveUrl(st.url);
@@ -196,11 +224,11 @@ async function handleCommand(env, chatId, cmdRaw) {
       env,
       chatId,
       health
-        ? `🔗 *Link Web UI đang online:*\n${st.url}`
-        : `⚠️ Link gần nhất không phản hồi:\n${st.url}\n(Gửi \`/on\` để khởi động lại.)`,
+        ? `🌐 *Web UI đang online:*\n${st.url}`
+        : `⚠️ Link gần nhất không phản hồi:\n${st.url}\n(Bấm *🚀 Bật Kaggle* để khởi động lại.)`,
       health
-        ? { inline_keyboard: [[{ text: "🌐 Mở Web UI", url: st.url }]] }
-        : MAIN_KEYBOARD
+        ? { inline_keyboard: [[{ text: "🌐 Mở Web UI ngay", url: st.url }]] }
+        : BOTTOM_KEYBOARD
     );
     return;
   }
@@ -236,12 +264,17 @@ async function handleCommand(env, chatId, cmdRaw) {
             ],
           ],
         }
-      : MAIN_KEYBOARD;
+      : BOTTOM_KEYBOARD;
     await tgSend(env, chatId, msg, kb);
     return;
   }
 
-  await tgSend(env, chatId, "❓ Lệnh không hợp lệ. Gửi `/help` để xem các lệnh.", MAIN_KEYBOARD);
+  await tgSend(
+    env,
+    chatId,
+    "❓ Lệnh không hợp lệ. Vui lòng dùng menu nút bấm dưới đáy màn hình hoặc gửi `/menu`.",
+    BOTTOM_KEYBOARD
+  );
 }
 
 export default {
